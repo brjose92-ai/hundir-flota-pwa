@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hundir la flota - PWA</title>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#041421">
+
+<style>
+  :root{
+    --size: 40px;
+    --gap: 6px;
+  }
+  body{margin:0;background:linear-gradient(180deg,#041421,#062a36);color:#f3f6f8;
+        font-family:Inter,Roboto,sans-serif;text-align:center;}
+  h1{font-size:20px;margin:10px 0;}
+  .wrap{max-width:960px;margin:0 auto;padding:10px;}
+  .grid{display:grid;grid-template-columns:repeat(6,var(--size));gap:6px;justify-content:center;}
+  .cell{width:var(--size);height:var(--size);background:rgba(255,255,255,0.06);
+        border-radius:6px;display:flex;align-items:center;justify-content:center;
+        cursor:pointer;user-select:none;}
+  .cell.hit{color:#000;font-weight:700;}
+  button{background:#0f5160;border:0;padding:8px 12px;color:white;border-radius:8px;margin-top:8px;}
+  .log{font-size:13px;color:#bbb;margin-top:8px;min-height:24px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🚢 Hundir la flota — PWA</h1>
+  <div id="turnInfo">Turno: Jugador 1 🔴</div>
+  <h3>Jugador 1 (rojo)</h3>
+  <div id="grid1" class="grid"></div>
+  <h3>Jugador 2 (amarillo)</h3>
+  <div id="grid2" class="grid"></div>
+  <button id="restart">🔁 Reiniciar</button>
+  <div class="log" id="log"></div>
+</div>
+
+<!-- sonidos -->
+<audio id="soundHit" preload="auto">
+  <source src="https://cdn.pixabay.com/download/audio/2022/03/15/audio_c218a3e0c8.mp3?filename=explosion-6055.mp3" type="audio/mpeg">
+</audio>
+<audio id="soundMiss" preload="auto">
+  <source src="https://cdn.pixabay.com/download/audio/2021/08/09/audio_eb7a8367c3.mp3?filename=water-splash-2021.mp3" type="audio/mpeg">
+</audio>
+
+<script>
+const ROWS=6,COLS=6,SHIPS=[3,2,2];
+const PLAYER_COLORS={1:"#d33",2:"#ffda66"},OPP={1:2,2:1};
+let state={boards:{},shipsRemaining:{},current:1,gameOver:false};
+const sndHit=document.getElementById("soundHit");
+const sndMiss=document.getElementById("soundMiss");
+
+function makeBoard(){return Array.from({length:ROWS},()=>Array.from({length:COLS},()=>({ship:false,hit:false,shipId:null,markerColor:null})));}
+
+function placeShips(board){
+  const ships=[];let id=1;
+  for(const len of SHIPS){
+    let ok=false;
+    while(!ok){
+      const horiz=Math.random()<0.5;
+      const r=Math.floor(Math.random()*(horiz?ROWS:ROWS-len+1));
+      const c=Math.floor(Math.random()*(horiz?COLS-len+1:COLS));
+      let free=true;
+      for(let k=0;k<len;k++){const rr=r+(horiz?0:k),cc=c+(horiz?k:0);
+        if(board[rr][cc].ship){free=false;break;}
+      }
+      if(!free)continue;
+      for(let k=0;k<len;k++){
+        const rr=r+(horiz?0:k),cc=c+(horiz?k:0);
+        board[rr][cc].ship=true;board[rr][cc].shipId=id;
+      }
+      ships.push({id,len,hits:0});ok=true;id++;
+    }
+  }
+  return ships;
+}
+
+function init(){
+  state.boards[1]=makeBoard();state.boards[2]=makeBoard();
+  state.meta={1:{ships:placeShips(state.boards[1])},2:{ships:placeShips(state.boards[2])}};
+  state.shipsRemaining[1]=state.meta[1].ships.length;
+  state.shipsRemaining[2]=state.meta[2].ships.length;
+  state.current=1;state.gameOver=false;
+  render();
+  log("Partida iniciada. Toca el tablero enemigo para atacar.");
+}
+
+function render(){
+  renderBoard(1,"grid1",true);
+  renderBoard(2,"grid2",false);
+  document.getElementById("turnInfo").innerHTML=`Turno: Jugador ${state.current} ${state.current===1?"🔴":"🟡"}`;
+}
+
+function renderBoard(player,id,showShips){
+  const g=document.getElementById(id);g.innerHTML="";
+  const b=state.boards[player];
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const cell=document.createElement("div");cell.className="cell";
+      const info=b[r][c];
+      if(info.hit){
+        if(info.ship){cell.textContent="💥";cell.style.background=info.markerColor;}
+        else{cell.textContent="💦";cell.style.background=info.markerColor;}
+      }else if(showShips && info.ship){cell.style.background="rgba(255,0,0,0.1)";}
+      if(player!==state.current && !info.hit && !state.gameOver){
+        cell.addEventListener("click",()=>tap(player,r,c));
+      }
+      g.appendChild(cell);
+    }
+  }
+}
+
+function tap(target,r,c){
+  if(state.gameOver)return;
+  const attacker=state.current;
+  if(attacker===target){log("No puedes dispararte a ti mismo.");return;}
+  const board=state.boards[target];
+  const info=board[r][c];
+  if(info.hit){log("Ya disparaste ahí.");return;}
+  info.hit=true;
+  if(info.ship){
+    sndHit.currentTime=0;sndHit.play();
+    info.markerColor=PLAYER_COLORS[attacker];
+    const ship=state.meta[target].ships.find(s=>s.id===info.shipId);
+    ship.hits++;
+    log(`💥 Jugador ${attacker} acierta en (${r+1},${c+1})`);
+    if(ship.hits>=ship.len){
+      log(`🚢 Barco hundido del Jugador ${target}!`);
+      state.shipsRemaining[target]--;
+    }
+  }else{
+    sndMiss.currentTime=0;sndMiss.play();
+    info.markerColor=PLAYER_COLORS[OPP[attacker]];
+    log(`💦 Agua en (${r+1},${c+1})`);
+  }
+  render();
+  if(state.shipsRemaining[target]<=0){
+    state.gameOver=true;
+    log(`🏁 ¡Jugador ${attacker} gana la partida!`);
+    return;
+  }
+  state.current=OPP[attacker];
+  render();
+}
+
+function log(msg){document.getElementById("log").textContent=msg;}
+document.getElementById("restart").addEventListener("click",init);
+init();
+
+/* --- Registro del Service Worker --- */
+if("serviceWorker" in navigator){
+  window.addEventListener("load",()=>navigator.serviceWorker.register("service-worker.js"));
+}
+</script>
+</body>
+</html>
